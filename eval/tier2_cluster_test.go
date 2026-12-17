@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/confidential-devhub/cococtl/pkg/sealed"
 )
 
 const (
@@ -40,6 +42,34 @@ func TestEvalCluster(t *testing.T) {
 	backupCocoConfig(t)
 	backupCertDir(t)
 
+	// Generate a P-256 sealed-secret signing keypair for the eval run.
+	keyDir, err := os.MkdirTemp("", "coco-eval-sealed-key")
+	if err != nil {
+		t.Fatalf("failed to create sealed-secret key dir: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(keyDir) }()
+
+	signer, err := sealed.GenerateSigner(sealed.DefaultSigningKID)
+	if err != nil {
+		t.Fatalf("failed to generate sealed-secret signing key: %v", err)
+	}
+	privateJWK, err := signer.PrivateJWK()
+	if err != nil {
+		t.Fatalf("failed to marshal private JWK: %v", err)
+	}
+	publicJWK, err := signer.PublicJWK()
+	if err != nil {
+		t.Fatalf("failed to marshal public JWK: %v", err)
+	}
+	privateKeyPath := filepath.Join(keyDir, "sealed-signing-private.json")
+	publicKeyPath := filepath.Join(keyDir, "sealed-signing-public.json")
+	if err := os.WriteFile(privateKeyPath, privateJWK, 0o600); err != nil {
+		t.Fatalf("failed to write private JWK: %v", err)
+	}
+	if err := os.WriteFile(publicKeyPath, publicJWK, 0o644); err != nil {
+		t.Fatalf("failed to write public JWK: %v", err)
+	}
+
 	// ── connectivity ──────────────────────────────────────────────────────────
 
 	check(t, "cluster", "cluster/api-reachable", func(t *testing.T) {
@@ -58,6 +88,8 @@ func TestEvalCluster(t *testing.T) {
 		stdout, stderr, code := runBin(t, "init",
 			"--trustee-namespace", evalNamespace,
 			"--enable-sidecar",
+			"--sealed-secret-key", privateKeyPath,
+			"--sealed-secret-kid", sealed.DefaultSigningKID,
 		)
 		if code != 0 {
 			t.Fatalf("init exited %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
@@ -95,6 +127,17 @@ func TestEvalCluster(t *testing.T) {
 		).CombinedOutput()
 		if err != nil {
 			t.Fatalf("Trustee pod not ready: %v\n%s", err, out)
+		}
+	})
+
+	check(t, "cluster", "cluster/sealed-signing-key-upload", func(t *testing.T) {
+		stdout, stderr, code := runBin(t, "kbs", "populate",
+			"--path", "default/sealed-signing-key/jwk_public",
+			"--resource-file", publicKeyPath,
+			"--namespace", evalNamespace,
+		)
+		if code != 0 {
+			t.Fatalf("sealed-signing-key upload exited %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 		}
 	})
 
