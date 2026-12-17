@@ -12,7 +12,7 @@ Three transformations cannot be hand-crafted reliably, so never attempt them wit
 `kubectl` + yaml editing:
 
 - **initdata** — 3 TOML files (aa.toml, cdh.toml, policy.rego) merged → gzip → base64 into one annotation.
-- **sealed secrets** — `sealed.fakejwsheader.{base64url_json}.fakesignature` with embedded `kbs:///` URIs.
+- **sealed secrets** — a signed JWS: `sealed.{JWS header}.{JWS payload}.{signature}`, with an embedded `kbs:///` URI. Signing uses ES256 (P-256); the private key comes from `--sealed-secret-key` or `sealed_secret_signing_key`, and the matching public key must be in KBS at the `kid` (default `kbs:///default/sealed-signing-key/jwk_public`).
 - **KBS upload** — authenticated HTTP API to Trustee using an Ed25519 admin key.
 
 `kubectl` is used only for the final deploy and for verification. `cococtl` does everything else.
@@ -40,6 +40,16 @@ Deploys Trustee KBS to the current namespace, writes `~/.kube/coco-config.toml`,
 KBS admin key to `~/.kube/coco-kbs-auth`. Use `--trustee-url <url>` to register an existing
 Trustee instead of deploying one. Add `--enable-sidecar` only if the app needs the mTLS sidecar.
 
+If the app has secrets, configure the sealed-secret signing key (P-256 private JWK) and the
+public-key KBS URI:
+
+```bash
+cococtl init --sealed-secret-key /path/to/sealed-signing-private.json \
+  --sealed-secret-kid kbs:///default/sealed-signing-key/jwk_public
+```
+
+The public key must be uploaded to KBS at that URI before the workload starts.
+
 ### 2. Transform the manifest (do NOT apply yet)
 
 ```bash
@@ -48,13 +58,14 @@ cococtl apply -f app.yaml --skip-apply
 
 Produces two files next to the manifest:
 - `app-coco.yaml` — the transformed manifest (RuntimeClass, sealed secret refs, initdata annotation).
-- `app-trustee-secrets.yaml` — the secret values + KBS paths to upload. **Contains plaintext
-  secrets — treat as sensitive, never commit.**
+- `app-trustee-secrets.yaml` — the resource URIs and sealed-secret references used by
+  `kbs populate`. `kbs populate` fetches the original Kubernetes Secret from the cluster.
 
 Preview without writing anything: `cococtl explain -f app.yaml` (educational, touches nothing).
 
 Useful `apply` flags: `--runtime-class <name>` (default from config), `--init-container` (adds an
 attestation-verify initContainer), `--convert-secrets=false` (skip secret handling),
+`--sealed-secret-key <jwk>` and `--sealed-secret-kid <kbs-uri>` (override the signing key),
 `-n <namespace>`, `--sidecar`.
 
 ### 3. Upload secrets to KBS — before the workload starts

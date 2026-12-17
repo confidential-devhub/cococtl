@@ -66,20 +66,20 @@ The tool scans the manifest for secret references in:
 For each secret found:
 
 1. **Inspect via kubectl**: Retrieves all keys in the secret
-2. **Generate sealed secrets**: Converts each key to sealed format
+2. **Generate signed sealed secrets**: Converts each key to a JWS sealed secret
    ```
-   sealed.fakejwsheader.{base64url_json}.fakesignature
+   sealed.{base64url JWS header}.{base64url JSON payload}.{base64url signature}
    ```
 3. **Create K8s sealed secret**: New secret with `-sealed` suffix
    - Original: `db-creds`
    - Sealed: `db-creds-sealed`
 4. **Update manifest**: Replace all references to use sealed secret name
-5. **Upload to KBS** (automatic): Adds actual secret values to Trustee KBS repository
-6. **Generate config**: Creates `*-trustee-secrets.yaml` for reference
+5. **Generate config**: Creates `*-trustee-secrets.yaml` for `kbs populate`
+6. **Upload to KBS**: Run `cococtl kbs populate -f <app>-trustee-secrets.yaml`
 
 #### Sealed Secret Format
 
-Here is an example:
+The sealed secret is a JWS signed with an ES256 (P-256) key. The payload is:
 
 ```json
 {
@@ -92,24 +92,35 @@ Here is an example:
 }
 ```
 
-This JSON is base64url-encoded and wrapped in the sealed secret format.
+The protected header contains the signing algorithm and the KBS URI of the public key:
 
-#### Automatic KBS Upload
+```json
+{
+  "b64": true,
+  "alg": "ES256",
+  "kid": "kbs:///default/sealed-signing-key/jwk_public"
+}
+```
 
-When secrets are converted, `kubectl-coco` automatically:
+The signature is ECDSA P-256 / SHA-256 over `base64url(header) + "." + base64url(payload)`.
 
-1. Extracts the actual secret value from the K8s secret (base64-decoded)
-2. Uploads it to the Trustee KBS repository at the path:
-   ```
-   /opt/confidential-containers/kbs/repository/{namespace}/{secret-name}/{key}
-   ```
-3. The file contains the decoded secret value (plaintext)
+The private key is read from `--sealed-secret-key` (or `sealed_secret_signing_key` in
+`~/.kube/coco-config.toml`). The matching public key must be available in KBS at the
+`kid` URI; the default is `kbs:///default/sealed-signing-key/jwk_public`.
 
-**Example**: For secret `db-creds` in namespace `default` with key `password`:
-- **KBS path**: `/opt/confidential-containers/kbs/repository/default/db-creds/password`
-- **File content**: The actual password value
+#### Uploading Secrets to KBS
 
-This happens automatically during the `apply` command (when `--skip-apply` is false).
+`apply` does not upload secret values. It writes an `<app>-trustee-secrets.yaml`
+file. Run:
+
+```bash
+cococtl kbs populate -f <app>-trustee-secrets.yaml
+```
+
+`kbs populate` fetches the original Kubernetes Secret from the cluster and uploads
+each key to the KBS path `{namespace}/{secret-name}/{key}`. The sealed secret in the
+cluster only contains the pointer; the CDH fetches the actual value from KBS after
+verifying the JWS signature with the public key at `kid`.
 
 #### Example Transformations
 

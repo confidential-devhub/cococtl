@@ -114,7 +114,8 @@ kubectl apply -f your-app-coco.yaml
 1. **Sets RuntimeClass** to `kata-cc` (configurable)
 2. **Converts Secrets**:
    - Detects all secret references (env, envFrom, volumes)
-   - Creates sealed secrets with `-sealed` suffix
+   - Creates signed sealed secrets with `-sealed` suffix (ES256 JWS)
+   - Requires a P-256 signing key (`--sealed-secret-key` or `sealed_secret_signing_key`) whose public key is in KBS at the `kid`
    - Writes KBS resource references to `<app>-trustee-secrets.yaml` (upload with `kbs populate`)
    - Updates manifest to use sealed secret names
 3. **Handles ImagePullSecrets**:
@@ -337,6 +338,16 @@ cococtl init --interactive  # or -i
 cococtl init --trustee-url https://trustee.example.com:8080
 ```
 
+**With sealed-secret signing:**
+
+```bash
+cococtl init --trustee-url https://trustee.example.com:8080 \
+  --sealed-secret-key /path/to/sealed-signing-private.json \
+  --sealed-secret-kid kbs:///default/sealed-signing-key/jwk_public
+```
+
+The private key is a P-256 JWK. The matching public key must be available in KBS at the `kid` URI.
+
 ### Manage KBS (Key Broker Service)
 
 The `kbs` subcommand manages the Trustee Key Broker Service that stores your secrets.
@@ -462,6 +473,11 @@ cococtl apply -f app.yaml --sidecar
 # Disable automatic secret conversion
 cococtl apply -f app.yaml --convert-secrets=false
 
+# Override the sealed-secret signing key/KID
+cococtl apply -f app.yaml \
+  --sealed-secret-key /path/to/sealed-signing-private.json \
+  --sealed-secret-kid kbs:///default/sealed-signing-key/jwk_public
+
 # Use custom config file
 cococtl apply -f app.yaml --config /path/to/config.toml
 ```
@@ -548,6 +564,10 @@ trustee_ca_cert = '/path/to/ca.crt'
 kata_agent_policy = '/path/to/policy.rego'
 init_container_image = 'quay.io/fedora/fedora:44'
 init_container_cmd = 'curl http://localhost:8006/cdh/resource/default/attestation-status/status'
+
+# Sealed-secret signing (required for secret conversion)
+sealed_secret_signing_key = '/path/to/sealed-signing-private.json'
+sealed_secret_signing_kid = 'kbs:///default/sealed-signing-key/jwk_public'
 
 # Image-related (optional, for CDH [image] section)
 container_policy_uri = 'kbs:///default/security-policy/test'
