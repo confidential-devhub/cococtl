@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/confidential-devhub/cococtl/pkg/sealed"
 )
 
 // Default configuration values.
@@ -47,20 +49,26 @@ type SidecarConfig struct {
 
 // CocoConfig represents the configuration for CoCo deployments.
 type CocoConfig struct {
-	TrusteeServer      string            `toml:"trustee_server" comment:"Trustee server URL (mandatory)"`
-	RuntimeClass       string            `toml:"runtime_class" comment:"Default RuntimeClass to use when --runtime-class is not specified (default: kata-cc)"`
-	TrusteeCACert      string            `toml:"trustee_ca_cert" comment:"Trustee CA cert location (optional)"`
-	KataAgentPolicy    string            `toml:"kata_agent_policy" comment:"Kata-agent policy file path (optional)"`
-	InitContainerImage string            `toml:"init_container_image" comment:"Default init container image (optional, default: quay.io/fedora/fedora:44)"`
-	InitContainerCmd   string            `toml:"init_container_cmd" comment:"Default init container command (optional, default: attestation check)"`
-	KBSImage           string            `toml:"kbs_image" comment:"KBS all-in-one image for Trustee deployment (optional, default: ghcr.io/confidential-containers/key-broker-service:built-in-as-v0.21.0)"`
-	PCCSURL            string            `toml:"pccs_url" comment:"PCCS URL for SGX attestation (optional, default: https://api.trustedservices.intel.com/sgx/certification/v4/)"`
-	KBSAuthDir         string            `toml:"kbs_auth_dir" comment:"Directory containing KBS admin keys for 'kbs populate'; set automatically during init (default: ~/.kube/coco-kbs-auth)"`
-	ContainerPolicyURI string            `toml:"container_policy_uri" comment:"Container policy URI (optional)"`
-	RegistryCredURI    string            `toml:"registry_cred_uri" comment:"Container registry credentials URI (optional)"`
-	RegistryConfigURI  string            `toml:"registry_config_uri" comment:"Container registry config URI (optional)"`
-	Annotations        map[string]string `toml:"annotations" comment:"Custom annotations to add to pods (optional)"`
-	Sidecar            SidecarConfig     `toml:"sidecar" comment:"Secure access sidecar configuration (optional)"`
+	TrusteeServer      string `toml:"trustee_server" comment:"Trustee server URL (mandatory)"`
+	RuntimeClass       string `toml:"runtime_class" comment:"Default RuntimeClass to use when --runtime-class is not specified (default: kata-cc)"`
+	TrusteeCACert      string `toml:"trustee_ca_cert" comment:"Trustee CA cert location (optional)"`
+	KataAgentPolicy    string `toml:"kata_agent_policy" comment:"Kata-agent policy file path (optional)"`
+	InitContainerImage string `toml:"init_container_image" comment:"Default init container image (optional, default: quay.io/fedora/fedora:44)"`
+	InitContainerCmd   string `toml:"init_container_cmd" comment:"Default init container command (optional, default: attestation check)"`
+	KBSImage           string `toml:"kbs_image" comment:"KBS all-in-one image for Trustee deployment (optional, default: ghcr.io/confidential-containers/key-broker-service:built-in-as-v0.21.0)"`
+	PCCSURL            string `toml:"pccs_url" comment:"PCCS URL for SGX attestation (optional, default: https://api.trustedservices.intel.com/sgx/certification/v4/)"`
+	KBSAuthDir         string `toml:"kbs_auth_dir" comment:"Directory containing KBS admin keys for 'kbs populate'; set automatically during init (default: ~/.kube/coco-kbs-auth)"`
+	// SealedSecretSigningKey is the path to the P-256 private JWK used to sign
+	// sealed secrets. Required when converting Kubernetes Secrets.
+	SealedSecretSigningKey string `toml:"sealed_secret_signing_key" comment:"Path to the P-256 private JWK used to sign sealed secrets (required when converting secrets)"`
+	// SealedSecretSigningKID is the KBS URI of the public key the CDH uses to
+	// verify the sealed-secret JWS.
+	SealedSecretSigningKID string            `toml:"sealed_secret_signing_kid" comment:"KBS URI of the public key used to verify sealed secrets (default: kbs:///default/sealed-signing-key/jwk_public)"`
+	ContainerPolicyURI     string            `toml:"container_policy_uri" comment:"Container policy URI (optional)"`
+	RegistryCredURI        string            `toml:"registry_cred_uri" comment:"Container registry credentials URI (optional)"`
+	RegistryConfigURI      string            `toml:"registry_config_uri" comment:"Container registry config URI (optional)"`
+	Annotations            map[string]string `toml:"annotations" comment:"Custom annotations to add to pods (optional)"`
+	Sidecar                SidecarConfig     `toml:"sidecar" comment:"Secure access sidecar configuration (optional)"`
 }
 
 // GetTrusteeNamespace extracts the namespace from the Trustee server URL.
@@ -101,17 +109,18 @@ func (c *CocoConfig) GetTrusteeNamespace() string {
 // DefaultConfig returns a default CoCo configuration.
 func DefaultConfig() *CocoConfig {
 	return &CocoConfig{
-		TrusteeServer:      "",
-		RuntimeClass:       DefaultRuntimeClass,
-		TrusteeCACert:      "",
-		KataAgentPolicy:    "",
-		InitContainerImage: DefaultInitContainerImage,
-		InitContainerCmd:   DefaultInitContainerCmd,
-		KBSImage:           DefaultKBSImage,
-		PCCSURL:            DefaultPCCSURL,
-		ContainerPolicyURI: "",
-		RegistryCredURI:    "",
-		RegistryConfigURI:  "",
+		TrusteeServer:          "",
+		RuntimeClass:           DefaultRuntimeClass,
+		TrusteeCACert:          "",
+		KataAgentPolicy:        "",
+		InitContainerImage:     DefaultInitContainerImage,
+		InitContainerCmd:       DefaultInitContainerCmd,
+		KBSImage:               DefaultKBSImage,
+		PCCSURL:                DefaultPCCSURL,
+		SealedSecretSigningKID: sealed.DefaultSigningKID,
+		ContainerPolicyURI:     "",
+		RegistryCredURI:        "",
+		RegistryConfigURI:      "",
 		Annotations: map[string]string{
 			"io.katacontainers.config.runtime.create_container_timeout": "",
 			"io.katacontainers.config.hypervisor.machine_type":          "",
@@ -197,6 +206,10 @@ func Load(path string) (*CocoConfig, error) {
 
 // applyDefaults applies default values to config fields if they are not set.
 func applyDefaults(cfg *CocoConfig) {
+	if cfg.SealedSecretSigningKID == "" {
+		cfg.SealedSecretSigningKID = sealed.DefaultSigningKID
+	}
+
 	// Apply sidecar defaults
 	if cfg.Sidecar.CertDir == "" {
 		cfg.Sidecar.CertDir = GetDefaultCertDir()

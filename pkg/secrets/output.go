@@ -96,7 +96,7 @@ func PrintTrusteeInstructions(sealedSecrets []*SealedSecretData, configPath stri
 }
 
 // decodeSealedSecret decodes a sealed secret to extract the JSON payload
-// Format: sealed.fakejwsheader.<base64url_json>.fakesignature
+// Format: sealed.<base64url JWS header>.<base64url JSON payload>.<base64url signature>
 func decodeSealedSecret(sealedSecret string) (map[string]interface{}, error) {
 	// Split by dots
 	parts := strings.Split(sealedSecret, ".")

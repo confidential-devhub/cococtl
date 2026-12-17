@@ -459,7 +459,7 @@ func TestSecrets_ConvertToSealed_Integration(t *testing.T) {
 		},
 	}
 
-	sealed, err := secrets.ConvertSecrets(refs, nil)
+	sealed, err := secrets.ConvertSecrets(refs, nil, integrationSigner(t))
 	if err != nil {
 		t.Fatalf("ConvertSecrets() failed: %v", err)
 	}

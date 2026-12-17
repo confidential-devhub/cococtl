@@ -696,7 +696,7 @@ func TestOfflineSecretResolution_EndToEnd(t *testing.T) {
 
 	// Convert to SecretKeys and then to sealed secrets
 	keys := ToSecretKeys(inspected)
-	sealed, err := ConvertSecrets(refs, keys)
+	sealed, err := ConvertSecrets(refs, keys, newSealedTestSigner(t))
 	if err != nil {
 		t.Fatalf("ConvertSecrets failed: %v", err)
 	}
@@ -713,8 +713,8 @@ func TestOfflineSecretResolution_EndToEnd(t *testing.T) {
 			t.Errorf("ResourceURI %q doesn't start with %q", s.ResourceURI, expectedPrefix)
 		}
 
-		// Verify sealed secret format
-		if !strings.HasPrefix(s.SealedSecret, "sealed.fakejwsheader.") {
+		// Verify sealed secret format (real JWS, not the old fake placeholder)
+		if !strings.HasPrefix(s.SealedSecret, "sealed.") || strings.Contains(s.SealedSecret, "fakejwsheader") {
 			t.Errorf("SealedSecret doesn't have correct format: %s", s.SealedSecret)
 		}
 	}
@@ -733,7 +733,7 @@ func TestOfflineSecretResolution_ConsistentWithCluster(t *testing.T) {
 		t.Fatalf("Offline InspectSecrets failed: %v", err)
 	}
 	offlineKeys := ToSecretKeys(offlineResult)
-	offlineSealed, err := ConvertSecrets([]SecretReference{offlineRef}, offlineKeys)
+	offlineSealed, err := ConvertSecrets([]SecretReference{offlineRef}, offlineKeys, newSealedTestSigner(t))
 	if err != nil {
 		t.Fatalf("Offline ConvertSecrets failed: %v", err)
 	}
@@ -752,7 +752,7 @@ func TestOfflineSecretResolution_ConsistentWithCluster(t *testing.T) {
 		t.Fatalf("Cluster InspectSecrets failed: %v", err)
 	}
 	clusterKeys := ToSecretKeys(clusterResult)
-	clusterSealed, err := ConvertSecrets([]SecretReference{clusterRef}, clusterKeys)
+	clusterSealed, err := ConvertSecrets([]SecretReference{clusterRef}, clusterKeys, newSealedTestSigner(t))
 	if err != nil {
 		t.Fatalf("Cluster ConvertSecrets failed: %v", err)
 	}
