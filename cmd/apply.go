@@ -16,6 +16,7 @@ import (
 	"github.com/confidential-devhub/cococtl/pkg/initdata"
 	"github.com/confidential-devhub/cococtl/pkg/k8s"
 	"github.com/confidential-devhub/cococtl/pkg/manifest"
+	"github.com/confidential-devhub/cococtl/pkg/sealed"
 	"github.com/confidential-devhub/cococtl/pkg/secrets"
 	"github.com/confidential-devhub/cococtl/pkg/sidecar"
 	"github.com/confidential-devhub/cococtl/pkg/sidecar/certs"
@@ -68,6 +69,9 @@ var (
 	sidecarSkipAutoSANs bool
 	sidecarPortForward  int
 	namespaceFlag       string
+
+	sealedSecretSigningKey string
+	sealedSecretSigningKID string
 )
 
 func init() {
@@ -89,6 +93,8 @@ func init() {
 	applyCmd.Flags().IntVar(&sidecarPortForward, "sidecar-port-forward", 0, "Port to forward from primary container (requires --sidecar)")
 	applyCmd.Flags().StringVarP(&namespaceFlag, "namespace", "n", "", "Namespace for operations (overrides manifest and kubeconfig)")
 	applyCmd.Flags().BoolVar(&enableInitData, "enable-initdata", true, "Generate initdata annotation")
+	applyCmd.Flags().StringVar(&sealedSecretSigningKey, "sealed-secret-key", "", "Path to the P-256 private JWK used to sign sealed secrets (default from config)")
+	applyCmd.Flags().StringVar(&sealedSecretSigningKID, "sealed-secret-kid", "", "KBS URI of the public key used to verify sealed secrets (default from config)")
 }
 
 func runApply(cmd *cobra.Command, _ []string) error {
@@ -137,6 +143,19 @@ func runApply(cmd *cobra.Command, _ []string) error {
 	if rc == "" {
 		// Use default from config
 		rc = cfg.RuntimeClass
+	}
+
+	// Resolve sealed-secret signing configuration (flags override config).
+	signingKey := sealedSecretSigningKey
+	if signingKey == "" {
+		signingKey = cfg.SealedSecretSigningKey
+	}
+	signingKID := sealedSecretSigningKID
+	if signingKID == "" {
+		signingKID = cfg.SealedSecretSigningKID
+	}
+	if signingKID == "" {
+		signingKID = sealed.DefaultSigningKID
 	}
 
 	// Handle remote files
@@ -210,7 +229,7 @@ func runApply(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	if err := transformManifest(ctx, m, cfg, rc, skipApply, resolvedNamespace, enableInitData); err != nil {
+	if err := transformManifest(ctx, m, cfg, rc, skipApply, resolvedNamespace, enableInitData, signingKey, signingKID); err != nil {
 		return fmt.Errorf("failed to transform manifest: %w", err)
 	}
 
@@ -272,7 +291,7 @@ func runApply(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func transformManifest(ctx context.Context, m *manifest.Manifest, cfg *config.CocoConfig, rc string, skipApply bool, resolvedNamespace string, enableInitData bool) error {
+func transformManifest(ctx context.Context, m *manifest.Manifest, cfg *config.CocoConfig, rc string, skipApply bool, resolvedNamespace string, enableInitData bool, signingKey, signingKID string) error {
 	// Create Kubernetes client once for all operations that need cluster access.
 	// Client creation is deferred-error: handlers that need it check clientErr.
 	client, clientErr := k8s.NewClient(k8s.ClientOptions{})
@@ -289,7 +308,7 @@ func transformManifest(ctx context.Context, m *manifest.Manifest, cfg *config.Co
 
 	// 2. Convert secrets if enabled
 	if convertSecrets {
-		if err := handleSecrets(ctx, m, skipApply, clientset, clientErr); err != nil {
+		if err := handleSecrets(ctx, m, skipApply, clientset, clientErr, signingKey, signingKID); err != nil {
 			return fmt.Errorf("failed to convert secrets: %w", err)
 		}
 	} else {
@@ -427,7 +446,7 @@ func handleInitContainer(m *manifest.Manifest, cfg *config.CocoConfig) error {
 	return nil
 }
 
-func handleSecrets(ctx context.Context, m *manifest.Manifest, skipApply bool, clientset kubernetes.Interface, clientErr error) error {
+func handleSecrets(ctx context.Context, m *manifest.Manifest, skipApply bool, clientset kubernetes.Interface, clientErr error, signingKey, signingKID string) error {
 	// 1. Detect all secret references
 	allSecretRefs, err := secrets.DetectSecrets(m.GetData())
 	if err != nil {
@@ -454,6 +473,14 @@ func handleSecrets(ctx context.Context, m *manifest.Manifest, skipApply bool, cl
 		return nil // No secrets to convert
 	}
 
+	if signingKey == "" {
+		return fmt.Errorf("sealed secret signing key is not configured: pass --sealed-secret-key /path/to/private-jwk, or set sealed_secret_signing_key in ~/.kube/coco-config.toml. The matching public key must be available in Trustee at %s", signingKID)
+	}
+	signer, err := sealed.LoadSigner(signingKey, signingKID)
+	if err != nil {
+		return fmt.Errorf("failed to load sealed-secret signing key: %w", err)
+	}
+
 	fmt.Printf("  - Found %d K8s secret(s) to convert\n", len(secretRefs))
 
 	// 2. Split refs by lookup requirement
@@ -475,7 +502,7 @@ func handleSecrets(ctx context.Context, m *manifest.Manifest, skipApply bool, cl
 			return fmt.Errorf("failed to resolve offline secrets: %w", err)
 		}
 		offlineKeys := secrets.ToSecretKeys(offlineSecrets)
-		offlineSealed, err := secrets.ConvertSecrets(offlineRefs, offlineKeys)
+		offlineSealed, err := secrets.ConvertSecrets(offlineRefs, offlineKeys, signer)
 		if err != nil {
 			return err
 		}
@@ -494,7 +521,7 @@ func handleSecrets(ctx context.Context, m *manifest.Manifest, skipApply bool, cl
 			return secretsClusterQueryError(clusterRefs, err)
 		}
 		clusterKeys := secrets.ToSecretKeys(clusterSecrets)
-		clusterSealed, err := secrets.ConvertSecrets(clusterRefs, clusterKeys)
+		clusterSealed, err := secrets.ConvertSecrets(clusterRefs, clusterKeys, signer)
 		if err != nil {
 			return err
 		}

@@ -11,14 +11,14 @@ import (
 // SealedSecretData holds the conversion result
 type SealedSecretData struct {
 	ResourceURI  string // kbs:///namespace/secret/key
-	SealedSecret string // sealed.fakejwsheader.xxx.fakesignature
+	SealedSecret string // sealed.{JWS header}.{JWS payload}.{signature}
 	SecretName   string // original K8s secret name
 	Key          string // secret key name
 	Namespace    string
 }
 
 // ConvertToSealed converts a secret reference to sealed secret format
-func ConvertToSealed(namespace, secretName, key string) (*SealedSecretData, error) {
+func ConvertToSealed(namespace, secretName, key string, signer *sealed.Signer) (*SealedSecretData, error) {
 	// Strip leading "." from key name as KBS doesn't support it in URIs
 	// e.g., ".dockerconfigjson" becomes "dockerconfigjson"
 	cleanKey := strings.TrimPrefix(key, ".")
@@ -28,7 +28,7 @@ func ConvertToSealed(namespace, secretName, key string) (*SealedSecretData, erro
 	resourceURI := fmt.Sprintf("kbs:///%s/%s/%s", namespace, secretName, cleanKey)
 
 	// Generate sealed secret using existing sealed package
-	sealedSecret, err := sealed.GenerateSealedSecret(resourceURI)
+	sealedSecret, err := sealed.GenerateSealedSecret(resourceURI, signer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate sealed secret for %s: %w", resourceURI, err)
 	}
@@ -44,7 +44,11 @@ func ConvertToSealed(namespace, secretName, key string) (*SealedSecretData, erro
 
 // ConvertSecrets converts all secret references to sealed secrets
 // Uses inspectedKeys to get all keys for secrets that need lookup
-func ConvertSecrets(refs []SecretReference, inspectedKeys map[string]*SecretKeys) ([]*SealedSecretData, error) {
+func ConvertSecrets(refs []SecretReference, inspectedKeys map[string]*SecretKeys, signer *sealed.Signer) ([]*SealedSecretData, error) {
+	if signer == nil {
+		return nil, fmt.Errorf("sealed-secret signing key is required to convert secrets")
+	}
+
 	var result []*SealedSecretData
 
 	for _, ref := range refs {
@@ -85,7 +89,7 @@ func ConvertSecrets(refs []SecretReference, inspectedKeys map[string]*SecretKeys
 
 		// Convert each key to sealed secret
 		for _, key := range keysToConvert {
-			sealed, err := ConvertToSealed(namespace, ref.Name, key)
+			sealed, err := ConvertToSealed(namespace, ref.Name, key, signer)
 			if err != nil {
 				return nil, err
 			}

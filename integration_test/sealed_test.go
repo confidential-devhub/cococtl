@@ -9,15 +9,24 @@ import (
 	"github.com/confidential-devhub/cococtl/pkg/sealed"
 )
 
+func integrationSigner(t *testing.T) *sealed.Signer {
+	t.Helper()
+	signer, err := sealed.GenerateSigner("")
+	if err != nil {
+		t.Fatalf("GenerateSigner() failed: %v", err)
+	}
+	return signer
+}
+
 func TestSealed_Generate_ValidKBSURI(t *testing.T) {
 	uri := "kbs:///default/mysecret/key1"
 
-	secret, err := sealed.GenerateSealedSecret(uri)
+	secret, err := sealed.GenerateSealedSecret(uri, integrationSigner(t))
 	if err != nil {
 		t.Fatalf("GenerateSealedSecret() failed: %v", err)
 	}
 
-	// Verify format: sealed.fakejwsheader.{base64url}.fakesignature
+	// Verify the JWS format: sealed.{header}.{payload}.{signature}
 	parts := strings.Split(secret, ".")
 	if len(parts) != 4 {
 		t.Fatalf("Expected 4 parts in sealed secret, got %d: %s", len(parts), secret)
@@ -26,11 +35,26 @@ func TestSealed_Generate_ValidKBSURI(t *testing.T) {
 	if parts[0] != "sealed" {
 		t.Errorf("First part = %q, want %q", parts[0], "sealed")
 	}
-	if parts[1] != "fakejwsheader" {
-		t.Errorf("Second part = %q, want %q", parts[1], "fakejwsheader")
+	if parts[1] == "fakejwsheader" || parts[3] == "fakesignature" {
+		t.Errorf("Sealed secret uses the old fake JWS placeholder: %s", secret)
 	}
-	if parts[3] != "fakesignature" {
-		t.Errorf("Fourth part = %q, want %q", parts[3], "fakesignature")
+
+	headerJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("Failed to decode header: %v", err)
+	}
+	var header map[string]interface{}
+	if err := json.Unmarshal(headerJSON, &header); err != nil {
+		t.Fatalf("Failed to parse header: %v", err)
+	}
+	if header["alg"] != "ES256" {
+		t.Errorf("header alg = %v, want ES256", header["alg"])
+	}
+	if header["kid"] == nil {
+		t.Error("header kid is missing")
+	}
+	if parts[3] == "" {
+		t.Error("Signature is empty")
 	}
 
 	// Verify the payload is valid base64url
@@ -78,7 +102,7 @@ func TestSealed_Generate_MultipleURIs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			secret, err := sealed.GenerateSealedSecret(tt.uri)
+			secret, err := sealed.GenerateSealedSecret(tt.uri, integrationSigner(t))
 			if err != nil {
 				t.Fatalf("GenerateSealedSecret() failed for %s: %v", tt.uri, err)
 			}
@@ -106,7 +130,7 @@ func TestSealed_Generate_MultipleURIs(t *testing.T) {
 func TestSealed_Format_Base64URLEncoding(t *testing.T) {
 	uri := "kbs:///default/mysecret/key1"
 
-	secret, err := sealed.GenerateSealedSecret(uri)
+	secret, err := sealed.GenerateSealedSecret(uri, integrationSigner(t))
 	if err != nil {
 		t.Fatalf("GenerateSealedSecret() failed: %v", err)
 	}
@@ -138,7 +162,7 @@ func TestSealed_Format_Base64URLEncoding(t *testing.T) {
 func TestSealed_Payload_JSONStructure(t *testing.T) {
 	uri := "kbs:///default/mysecret/key1"
 
-	secret, err := sealed.GenerateSealedSecret(uri)
+	secret, err := sealed.GenerateSealedSecret(uri, integrationSigner(t))
 	if err != nil {
 		t.Fatalf("GenerateSealedSecret() failed: %v", err)
 	}

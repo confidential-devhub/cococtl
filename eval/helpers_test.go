@@ -99,20 +99,23 @@ func printScorecard() {
 	}
 }
 
-// binary returns the path to the kubectl-coco binary.
+// binary returns the path to the built cococtl/kubectl-coco binary.
 func binary(t *testing.T) string {
 	t.Helper()
 	if b := os.Getenv("COCOCTL_BINARY"); b != "" {
 		return b
 	}
-	bin, err := filepath.Abs("../kubectl-coco")
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"../cococtl", "../kubectl-coco"} {
+		bin, err := filepath.Abs(name)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(bin); err == nil {
+			return bin
+		}
 	}
-	if _, err := os.Stat(bin); err != nil {
-		t.Fatalf("binary not found at %s — run `make build` first or set COCOCTL_BINARY", bin)
-	}
-	return bin
+	t.Fatal("binary not found (tried ../cococtl and ../kubectl-coco) — run `make build` first or set COCOCTL_BINARY")
+	return ""
 }
 
 // fixtures returns the path to integration_test/testdata.

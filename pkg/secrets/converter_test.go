@@ -3,10 +3,21 @@ package secrets
 import (
 	"strings"
 	"testing"
+
+	"github.com/confidential-devhub/cococtl/pkg/sealed"
 )
 
+func newSealedTestSigner(t *testing.T) *sealed.Signer {
+	t.Helper()
+	signer, err := sealed.GenerateSigner("")
+	if err != nil {
+		t.Fatalf("GenerateSigner() failed: %v", err)
+	}
+	return signer
+}
+
 func TestConvertToSealed(t *testing.T) {
-	sealed, err := ConvertToSealed("default", "db-creds", "password")
+	sealed, err := ConvertToSealed("default", "db-creds", "password", newSealedTestSigner(t))
 	if err != nil {
 		t.Fatalf("ConvertToSealed() failed: %v", err)
 	}
@@ -27,13 +38,13 @@ func TestConvertToSealed(t *testing.T) {
 		t.Errorf("Namespace = %q, want %q", sealed.Namespace, "default")
 	}
 
-	// Verify sealed secret format
-	if !strings.HasPrefix(sealed.SealedSecret, "sealed.fakejwsheader.") {
-		t.Errorf("SealedSecret doesn't have correct prefix: %s", sealed.SealedSecret)
+	// Verify sealed secret format (real JWS, not the old fake placeholder)
+	parts := strings.Split(sealed.SealedSecret, ".")
+	if len(parts) != 4 || parts[0] != "sealed" {
+		t.Errorf("SealedSecret is not a JWS: %s", sealed.SealedSecret)
 	}
-
-	if !strings.HasSuffix(sealed.SealedSecret, ".fakesignature") {
-		t.Errorf("SealedSecret doesn't have correct suffix: %s", sealed.SealedSecret)
+	if parts[1] == "fakejwsheader" || parts[3] == "fakesignature" {
+		t.Errorf("SealedSecret uses the old fake JWS placeholder: %s", sealed.SealedSecret)
 	}
 }
 
@@ -50,7 +61,7 @@ func TestConvertSecrets_WithKnownKeys(t *testing.T) {
 		},
 	}
 
-	sealed, err := ConvertSecrets(refs, nil)
+	sealed, err := ConvertSecrets(refs, nil, newSealedTestSigner(t))
 	if err != nil {
 		t.Fatalf("ConvertSecrets() failed: %v", err)
 	}
@@ -101,7 +112,7 @@ func TestConvertSecrets_WithInspectedKeys(t *testing.T) {
 		},
 	}
 
-	sealed, err := ConvertSecrets(refs, inspectedKeys)
+	sealed, err := ConvertSecrets(refs, inspectedKeys, newSealedTestSigner(t))
 	if err != nil {
 		t.Fatalf("ConvertSecrets() failed: %v", err)
 	}
@@ -139,7 +150,7 @@ func TestConvertSecrets_NoKeysAvailable(t *testing.T) {
 	}
 
 	// No inspected keys either
-	_, err := ConvertSecrets(refs, nil)
+	_, err := ConvertSecrets(refs, nil, newSealedTestSigner(t))
 	if err == nil {
 		t.Error("Expected error when no keys available, got nil")
 	}
@@ -163,7 +174,7 @@ func TestConvertSecrets_MultipleSecrets(t *testing.T) {
 		},
 	}
 
-	sealed, err := ConvertSecrets(refs, nil)
+	sealed, err := ConvertSecrets(refs, nil, newSealedTestSigner(t))
 	if err != nil {
 		t.Fatalf("ConvertSecrets() failed: %v", err)
 	}

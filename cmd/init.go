@@ -42,6 +42,7 @@ This command will:
     - Default init container image (optional)
     - Default init container command (optional)
     - PCCS URL for SGX attestation (optional)
+    - Sealed-secret signing key and public-key KBS URI (optional)
     - Container policy URI (optional)
     - Container registry credentials URI (optional)
     - Container registry config URI (optional)`,
@@ -60,6 +61,8 @@ func init() {
 	initCmd.Flags().Bool("upload-client-ca", false, "Upload client CA to Trustee KBS")
 	initCmd.Flags().String("cert-dir", "", "Default directory to store/load sidecar certificates and keys (default: $HOME/.kube/coco-sidecar)")
 	initCmd.Flags().String("trustee-ca-cert", "", "Path to the Trustee CA certificate file")
+	initCmd.Flags().String("sealed-secret-key", "", "Path to the P-256 private JWK used to sign sealed secrets")
+	initCmd.Flags().String("sealed-secret-kid", "", "KBS URI of the public key used to verify sealed secrets (default: kbs:///default/sealed-signing-key/jwk_public)")
 }
 
 func runInit(cmd *cobra.Command, _ []string) error {
@@ -73,6 +76,8 @@ func runInit(cmd *cobra.Command, _ []string) error {
 	uploadClientCA, _ := cmd.Flags().GetBool("upload-client-ca")
 	certDir, _ := cmd.Flags().GetString("cert-dir")
 	trusteeCACert, _ := cmd.Flags().GetString("trustee-ca-cert")
+	sealedSecretKey, _ := cmd.Flags().GetString("sealed-secret-key")
+	sealedSecretKID, _ := cmd.Flags().GetString("sealed-secret-kid")
 
 	// Get default config path if not specified
 	if outputPath == "" {
@@ -98,6 +103,12 @@ func runInit(cmd *cobra.Command, _ []string) error {
 	}
 
 	cfg := config.DefaultConfig()
+	if sealedSecretKey != "" {
+		cfg.SealedSecretSigningKey = sealedSecretKey
+	}
+	if sealedSecretKID != "" {
+		cfg.SealedSecretSigningKID = sealedSecretKID
+	}
 
 	// If --cert-dir is not provided, use the default directory
 	certDir, err := resolveCertDir(certDir)
@@ -146,6 +157,8 @@ func runInit(cmd *cobra.Command, _ []string) error {
 		cfg.InitContainerImage = promptString("Default init container image (optional)", cfg.InitContainerImage)
 		cfg.InitContainerCmd = promptString("Default init container command (optional)", cfg.InitContainerCmd)
 		cfg.PCCSURL = promptString("PCCS URL for SGX attestation (optional)", cfg.PCCSURL)
+		cfg.SealedSecretSigningKey = promptString("Sealed-secret private JWK path (optional)", cfg.SealedSecretSigningKey)
+		cfg.SealedSecretSigningKID = promptString("Sealed-secret public key KBS URI", cfg.SealedSecretSigningKID)
 		cfg.ContainerPolicyURI = promptString("Container policy URI (optional)", cfg.ContainerPolicyURI)
 		cfg.RegistryCredURI = promptString("Container registry credentials URI (optional)", cfg.RegistryCredURI)
 		cfg.RegistryConfigURI = promptString("Container registry config URI (optional)", cfg.RegistryConfigURI)

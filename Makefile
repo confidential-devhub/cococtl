@@ -77,12 +77,12 @@ test:
 ## eval-offline: Run Tier 1 eval (no cluster required)
 eval-offline: build
 	@echo "Running offline eval..."
-	$(GOTEST) -v -run TestEvalOffline ./eval/...
+	COCOCTL_BINARY=$(CURDIR)/$(BINARY_NAME) $(GOTEST) -v -run TestEvalOffline ./eval/...
 
 ## eval: Run full eval scorecard (Tier 1 offline + Tier 2 cluster)
 eval: build
 	@echo "Running full eval..."
-	$(GOTEST) -v -run TestEval ./eval/...
+	COCOCTL_BINARY=$(CURDIR)/$(BINARY_NAME) $(GOTEST) -v -run TestEval ./eval/...
 
 ## tidy: Tidy go modules
 tidy:

@@ -94,7 +94,7 @@ The `apply` command performs transformations in this order:
 
 **pkg/secrets**: Secret detection and conversion. Scans containers for `env[].valueFrom.secretKeyRef`, `envFrom[].secretRef`, and `volumes[].secret`. Also detects imagePullSecrets from manifest or default service account.
 
-**pkg/sealed**: Creates sealed secret format: `sealed.fakejwsheader.{base64url_json}.fakesignature` where JSON contains KBS URI like `kbs:///namespace/secret-name/key`.
+**pkg/sealed**: Creates signed sealed secrets (`sealed.{JWS header}.{JWS payload}.{signature}`) using ES256 (P-256). The payload JSON contains a KBS URI like `kbs:///namespace/secret-name/key`. The private JWK comes from `--sealed-secret-key` / `sealed_secret_signing_key`; the public key must be in KBS at the `kid` (default `kbs:///default/sealed-signing-key/jwk_public`).
 
 **pkg/initdata**: Generates gzip-compressed, base64-encoded initdata annotation containing three TOML files (aa.toml for attestation agent, cdh.toml for confidential data hub, policy.rego for kata agent policy). Handles optional imagePullSecrets URIs in CDH configuration.
 
@@ -129,6 +129,8 @@ Location: `~/.kube/coco-config.toml`
 - `kata_agent_policy`: Path to custom policy.rego file
 - `init_container_image`: Default init container image
 - `init_container_cmd`: Default init container command
+- `sealed_secret_signing_key`: Path to the P-256 private JWK used to sign sealed secrets (required when converting secrets)
+- `sealed_secret_signing_kid`: KBS URI of the public key used to verify sealed secrets (default: `kbs:///default/sealed-signing-key/jwk_public`)
 - `container_policy_uri`: KBS URI for image security policy
 - `registry_cred_uri`: KBS URI for registry credentials
 - `registry_config_uri`: KBS URI for registry configuration
@@ -139,7 +141,7 @@ Location: `~/.kube/coco-config.toml`
 
 Tests are in `integration_test/` and use the Go testing package. They cover:
 - Config loading/validation (config_test.go)
-- Sealed secret generation (sealed_test.go)
+- Sealed secret JWS generation, signing, and key parsing (sealed_test.go)
 - Secret detection/conversion (secrets_test.go)
 - InitData generation (initdata_test.go)
 - Manifest transformation (manifest_test.go)
@@ -153,7 +155,7 @@ Run tests with `make test TEST=<pattern>` to filter by test name.
 - `github.com/spf13/cobra`: CLI framework - all commands in cmd/
 - `gopkg.in/yaml.v3`: YAML parsing for K8s manifests
 - `github.com/pelletier/go-toml/v2`: TOML config parsing
-- Standard library: `encoding/base64` (sealed secrets), `compress/gzip` (initdata), `os/exec` (kubectl commands)
+- Standard library: `crypto/ecdsa`, `crypto/elliptic`, `crypto/sha256` (sealed-secret JWS signing), `encoding/base64`, `compress/gzip` (initdata), `os/exec` (kubectl commands)
 
 ## Common Gotchas
 

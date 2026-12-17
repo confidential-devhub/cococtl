@@ -158,13 +158,13 @@ func TestWorkflow_WithSecretDownload(t *testing.T) {
 	targetPath := "/mnt/secret1"
 
 	// 1. Generate sealed secret
-	sealedSecret, err := sealed.GenerateSealedSecret(secretURI)
+	sealedSecret, err := sealed.GenerateSealedSecret(secretURI, integrationSigner(t))
 	if err != nil {
 		t.Fatalf("Failed to generate sealed secret: %v", err)
 	}
 
-	// Verify sealed secret format
-	if !strings.HasPrefix(sealedSecret, "sealed.fakejwsheader.") {
+	// Verify sealed secret format (real JWS, not the old fake placeholder)
+	if !strings.HasPrefix(sealedSecret, "sealed.") || strings.Contains(sealedSecret, "fakejwsheader") {
 		t.Errorf("Sealed secret has wrong format: %s", sealedSecret)
 	}
 
